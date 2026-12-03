@@ -9,6 +9,12 @@ export const supabaseClient: SupabaseClient | null = url && publicKey
   : null
 
 type MatchRow = Omit<Match, 'participants'> & { match_players: Participant[] }
+type LegacyState = { players: Player[]; matches: Match[] }
+
+function matchSignature(match: Match): string {
+  const participants = match.participants.map(player => `${player.player_id}:${player.team}:${player.goals}`).sort().join('|')
+  return `${match.played_at}:${match.target_goals}:${participants}`
+}
 
 export async function loadSupabaseState(): Promise<{ players: Player[]; matches: Match[] }> {
   if (!supabaseClient) throw new Error('Falta configurar Supabase en .env.local.')
@@ -63,4 +69,62 @@ export async function persistSupabaseState(previous: { players: Player[]; matche
   }
 
   return { ...next, matches: savedMatches }
+}
+
+/** One-time import of the previous browser-only dataset, after remote data is loaded. */
+export async function migrateLegacyLocalData(remote: { players: Player[]; matches: Match[] }): Promise<{ state: { players: Player[]; matches: Match[] }; importedPlayers: number; importedMatches: number }> {
+  const legacyKey = 'mejenga-stats-v3'
+  const markerKey = 'mejenga-supabase-migration-v1'
+  if (localStorage.getItem(markerKey)) return { state: remote, importedPlayers: 0, importedMatches: 0 }
+  const raw = localStorage.getItem(legacyKey)
+  if (!raw) return { state: remote, importedPlayers: 0, importedMatches: 0 }
+
+  const legacy = JSON.parse(raw) as LegacyState
+  if (!Array.isArray(legacy.players) || !Array.isArray(legacy.matches)) throw new Error('Los datos locales anteriores no tienen un formato válido; se conservaron sin cambios.')
+
+  const players = [...remote.players]
+  const playerIdMap = new Map<string, string>()
+  const playerNames = new Map(players.map(player => [player.name.trim().toLocaleLowerCase(), player]))
+  let importedPlayers = 0
+  for (const oldPlayer of legacy.players) {
+    const existing = playerNames.get(oldPlayer.name.trim().toLocaleLowerCase())
+    if (existing) {
+      playerIdMap.set(oldPlayer.id, existing.id)
+      if (existing.is_active !== oldPlayer.is_active) {
+        const updated = { ...existing, is_active: oldPlayer.is_active }
+        players[players.findIndex(player => player.id === existing.id)] = updated
+        playerNames.set(updated.name.trim().toLocaleLowerCase(), updated)
+      }
+    } else {
+      const imported = { ...oldPlayer, id: crypto.randomUUID() }
+      players.push(imported)
+      playerNames.set(imported.name.trim().toLocaleLowerCase(), imported)
+      playerIdMap.set(oldPlayer.id, imported.id)
+      importedPlayers++
+    }
+  }
+
+  const existingMatchSignatures = new Set(remote.matches.map(matchSignature))
+  const matches = [...remote.matches]
+  let importedMatches = 0
+  for (const oldMatch of legacy.matches) {
+    const participants = oldMatch.participants.map(participant => {
+      const playerId = playerIdMap.get(participant.player_id)
+      if (!playerId) throw new Error('Hay un partido local con un jugador desconocido. Los datos locales se conservaron.')
+      return { ...participant, player_id: playerId }
+    })
+    const importedMatch: Match = { ...oldMatch, id: crypto.randomUUID(), participants }
+    const signature = matchSignature(importedMatch)
+    if (existingMatchSignatures.has(signature)) continue
+    matches.push(importedMatch)
+    existingMatchSignatures.add(signature)
+    importedMatches++
+  }
+
+  const state = importedPlayers || importedMatches || players.some(player => {
+    const remotePlayer = remote.players.find(item => item.id === player.id)
+    return remotePlayer && remotePlayer.is_active !== player.is_active
+  }) ? await persistSupabaseState(remote, { players, matches }) : remote
+  localStorage.setItem(markerKey, 'completed')
+  return { state, importedPlayers, importedMatches }
 }

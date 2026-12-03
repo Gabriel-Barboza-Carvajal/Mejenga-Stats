@@ -3,42 +3,55 @@ import { BrowserRouter, NavLink, Route, Routes, useNavigate, useParams } from 'r
 import { Bar, Doughnut, Line } from 'react-chartjs-2'
 import { ArcElement, BarElement, CategoryScale, Chart as ChartJS, Filler, Legend, LinearScale, LineElement, PointElement, Tooltip } from 'chart.js'
 import { useForm } from 'react-hook-form'
-import { loadState, playerStats, saveState, scores, winner } from './data'
+import { playerStats, scores, winner } from './data'
 import type { Match, Participant, Player } from './types'
-import { loadSupabaseState, persistSupabaseState, supabaseClient } from './services/supabase'
+import { loadSupabaseState, migrateLegacyLocalData, persistSupabaseState, supabaseClient } from './services/supabase'
 
 ChartJS.register(ArcElement,BarElement,CategoryScale,Filler,Legend,LinearScale,LineElement,PointElement,Tooltip)
-type State = ReturnType<typeof loadState>
+type State = { players: Player[]; matches: Match[] }
 const today = () => new Date().toISOString().slice(0,10)
 const id = () => crypto.randomUUID()
 
 function AppShell() {
- const [state,setState]=useState<State>(()=>supabaseClient?{players:[],matches:[]}:loadState())
+ const [state,setState]=useState<State>({players:[],matches:[]})
  const [notice,setNotice]=useState('')
  const [loading,setLoading]=useState(Boolean(supabaseClient))
+ const [connectionError,setConnectionError]=useState(supabaseClient?'':'No se encontraron las variables de Supabase en .env.local.')
  const notify=(message:string)=>{setNotice(message);window.setTimeout(()=>setNotice(''),2800)}
- useEffect(()=>{
-  if(!supabaseClient)return
-  void loadSupabaseState().then(setState).catch(error=>notify(`Error al cargar Supabase: ${error instanceof Error?error.message:'revisa la conexión y la migración de acceso público.'}`)).finally(()=>setLoading(false))
- },[])
- const update=async(next:State):Promise<boolean>=>{
+ const refresh=async()=>{
+  if(!supabaseClient){setConnectionError('No se encontraron las variables de Supabase en .env.local.');return}
+  setLoading(true);setConnectionError('')
   try{
-   if(supabaseClient)setState(await persistSupabaseState(state,next))
-   else{saveState(next);setState(next)}
-   return true
-  }catch(error){notify(`No se pudo guardar: ${error instanceof Error?error.message:'revisa la conexión y los permisos de Supabase.'}`);return false}
+   const remote=await loadSupabaseState()
+   setState(remote)
+   try{
+    const migration=await migrateLegacyLocalData(remote)
+    setState(migration.state)
+    if(migration.importedPlayers||migration.importedMatches)notify(`Se centralizaron ${migration.importedPlayers} jugadores y ${migration.importedMatches} partidos locales en Supabase.`)
+   }catch(error){notify(`Supabase está conectado, pero no se pudo transferir el respaldo local: ${error instanceof Error?error.message:'revisa el formato de los datos.'}`)}
+  }
+  catch(error){setConnectionError(error instanceof Error?error.message:'No fue posible leer los datos de Supabase.')}
+  finally{setLoading(false)}
  }
- if(loading)return <main className="auth-page"><div className="auth-loading"><span className="spinner-border spinner-border-sm"/> Conectando con Supabase…</div></main>
+ useEffect(()=>{void refresh()},[])
+ const update=async(next:State):Promise<boolean>=>{
+  if(!supabaseClient){setConnectionError('Configura Supabase antes de guardar información.');return false}
+  try{setState(await persistSupabaseState(state,next));return true}
+  catch(error){notify(`No se pudo guardar en Supabase: ${error instanceof Error?error.message:'revisa la conexión y las políticas RLS.'}`);return false}
+ }
+ if(loading)return <main className="auth-page"><div className="auth-loading"><span className="spinner-border spinner-border-sm"/> Cargando datos desde Supabase…</div></main>
+ if(connectionError)return <ConnectionScreen message={connectionError} onRetry={()=>void refresh()}/>
  return <BrowserRouter><div className="app-shell"><aside className="sidebar"><div className="brand"><span className="brand-icon"><i className="bi bi-trophy-fill"/></span><div><strong>Mejenga</strong><small>STATS</small></div></div><div className="sidebar-label">MENÚ PRINCIPAL</div><nav className="nav flex-column">
    <NavLink end to="/" className="nav-link"><i className="bi bi-grid-1x2-fill"/>Dashboard</NavLink><NavLink to="/registrar" className="nav-link"><i className="bi bi-plus-circle-fill"/>Registrar mejenga</NavLink><NavLink to="/historial" className="nav-link"><i className="bi bi-clock-history"/>Historial</NavLink><NavLink to="/estadisticas" className="nav-link"><i className="bi bi-bar-chart-fill"/>Estadísticas</NavLink><NavLink to="/jugadores" className="nav-link"><i className="bi bi-people-fill"/>Jugadores</NavLink>
-  </nav><div className="sidebar-bottom"><div className="local-pill"><span/> {supabaseClient?'Supabase conectado':'Modo local'}</div><small>{supabaseClient?'Datos compartidos desde Supabase.':'Los datos se guardan en este navegador.'}</small></div></aside>
+  </nav><div className="sidebar-bottom"><div className="local-pill"><span/> Supabase conectado</div><small>Jugadores y partidos se guardan centralizados.</small></div></aside>
   <main className="main-content"><header className="topbar"><div className="mobile-brand"><i className="bi bi-trophy-fill"/> Mejenga Stats</div><span className="season">TEMPORADA 2026</span><div className="avatar">GS</div></header>{notice&&<div className="toast-note"><i className="bi bi-check-circle-fill"/> {notice}</div>}
    <div className="mobile-nav">{[['/','Inicio','bi-grid-1x2-fill'],['/registrar','Registrar','bi-plus-circle'],['/historial','Historial','bi-clock-history'],['/estadisticas','Stats','bi-bar-chart'],['/jugadores','Jugadores','bi-people']].map(([to,label,icon])=><NavLink key={to} end={to==='/'} to={to}><i className={`bi ${icon}`}/><small>{label}</small></NavLink>)}</div>
    <div className="page-wrap"><Routes>
     <Route path="/" element={<Dashboard state={state}/>}/><Route path="/registrar" element={<Register state={state} update={update} notify={notify}/>}/><Route path="/historial" element={<History state={state} update={update} notify={notify}/>}/><Route path="/historial/:matchId/editar" element={<EditRoute state={state} update={update} notify={notify}/>}/><Route path="/estadisticas" element={<Statistics state={state}/>}/><Route path="/jugadores" element={<Players state={state} update={update} notify={notify}/>}/><Route path="/jugadores/:playerId" element={<PlayerDetails state={state}/>}/>
    </Routes></div>
   </main></div></BrowserRouter>
-}function Heading({eyebrow,title,subtitle,action}:{eyebrow:string;title:string;subtitle:string;action?:ReactNode}){return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{subtitle}</p></div>{action}</div>}
+}
+function ConnectionScreen({message,onRetry}:{message:string;onRetry:()=>void}){return <main className="auth-page"><section className="auth-card"><div className="brand-icon auth-icon"><i className="bi bi-cloud-slash"/></div><div className="eyebrow">MEJENGA STATS</div><h1>No se pudo conectar</h1><p>{message}</p><p>Confirma la URL y la clave pública en <code>.env.local</code>, reinicia Vite y verifica que ejecutaste la migración de acceso anónimo.</p><button className="btn btn-accent w-100 mt-2" onClick={onRetry}>Reintentar conexión</button></section></main>}function Heading({eyebrow,title,subtitle,action}:{eyebrow:string;title:string;subtitle:string;action?:ReactNode}){return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{subtitle}</p></div>{action}</div>}
 function StatCard({icon,label,value,detail,tint}:{icon:string;label:string;value:string|number;detail:string;tint:string}){return <div className="stat-card"><div className={`stat-icon ${tint}`}><i className={`bi ${icon}`}/></div><div className="stat-label">{label}</div><div className="stat-value">{value}</div><div className="stat-detail">{detail}</div></div>}
 function Dashboard({state}:{state:State}){const stats=playerStats(state.players.filter(p=>p.is_active),state.matches); const goals=state.matches.reduce((n,m)=>n+m.participants.reduce((a,p)=>a+p.goals,0),0);return <><Heading eyebrow="RESUMEN GENERAL" title="¡Hola, Gabriel!" subtitle="Aquí tienes el resumen de tu mejenga." action={<NavLink to="/registrar" className="btn btn-accent"><i className="bi bi-plus-lg me-2"/>Registrar mejenga</NavLink>}/><div className="stats-grid"><StatCard icon="bi-people-fill" label="Jugadores activos" value={state.players.filter(p=>p.is_active).length} detail="En la lista de jugadores" tint="green"/><StatCard icon="bi-controller" label="Mejengas jugadas" value={state.matches.length} detail="Partidos registrados" tint="blue"/><StatCard icon="bi-bullseye" label="Goles anotados" value={goals} detail="Entre todos los partidos" tint="orange"/><StatCard icon="bi-lightning-charge-fill" label="Goleador actual" value={stats[0]?.player.name??'—'} detail={`${stats[0]?.goals??0} goles en total`} tint="purple"/></div>
  <div className="dashboard-grid"><section className="panel ranking-panel"><div className="panel-head"><div><h2>Ranking de victorias</h2><p>Los jugadores más ganadores</p></div><NavLink to="/estadisticas" className="text-link">Ver estadísticas <i className="bi bi-arrow-right"/></NavLink></div><Ranking rows={stats.slice(0,5)} mode="wins"/></section><section className="panel recent-panel"><div className="panel-head"><div><h2>Últimas mejengas</h2><p>Los partidos más recientes</p></div><NavLink to="/historial" className="text-link">Ver historial <i className="bi bi-arrow-right"/></NavLink></div>{state.matches.slice().sort((a,b)=>b.played_at.localeCompare(a.played_at)).slice(0,4).map(m=><MatchRow key={m.id} match={m} players={state.players}/>)}</section></div>
