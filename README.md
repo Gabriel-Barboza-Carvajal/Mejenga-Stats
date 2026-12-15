@@ -1,6 +1,6 @@
 # Mejenga Stats
 
-Aplicación responsive en español para registrar mejengas informales y consultar estadísticas individuales. Supabase almacena los datos y gestiona cuentas. Cada cuenta crea un grupo privado, cuyo administrador puede compartir las credenciales con las personas que lo gestionan. Las políticas RLS aíslan jugadores y partidos entre grupos.
+Aplicación responsive en español para registrar mejengas informales y consultar estadísticas individuales. Supabase almacena los datos y gestiona cuentas. Cada cuenta crea un grupo administrable por sus colaboradores mediante credenciales compartidas. Los nombres de grupos, jugadores activos y estadísticas agregadas son públicos; las filas crudas de partidos siguen protegidas entre grupos.
 
 ## Funciones disponibles
 
@@ -37,7 +37,7 @@ La aplicación requiere las variables de entorno y usa Supabase Auth para gestio
    ```
 
    También puedes usar `VITE_SUPABASE_ANON_KEY` con la clave `anon` anterior.
-3. En el proyecto existente que ya ejecutó las migraciones `001` a `004`, ejecuta solo `005_accounts_and_groups.sql` una vez en SQL Editor. En un proyecto nuevo, aplica `001` a `005` en orden. La migración `005` elimina intencionalmente los jugadores y partidos existentes del prototipo anónimo para iniciar con espacios privados aislados. No ejecutes la migración `004` después de la `005`.
+3. En un proyecto existente, si aún no aplicaste `005_accounts_and_groups.sql`, ejecútala una sola vez y luego ejecuta `006_public_group_directory.sql`. Si `005` ya se ejecutó, aplica solo `006`; no repitas `005` porque borra los partidos y jugadores existentes. En un proyecto nuevo, aplica `001` a `006` en orden. No ejecutes `004` después de `005`.
 4. En Authentication → Settings configura la URL del sitio y los redirect URLs para desarrollo y producción. Si está activa la confirmación por correo, cada usuario debe confirmarlo antes de iniciar sesión.
 5. Detén y reinicia Vite después de editar `.env.local`:
 
@@ -47,7 +47,7 @@ La aplicación requiere las variables de entorno y usa Supabase Auth para gestio
 
 6. Abre la app y selecciona **Crear cuenta**. La cuenta crea un grupo privado y es su administradora; puede compartir sus credenciales con sus colaboradores.
 
-La función `save_match` valida y guarda partido y participantes en una única transacción. Las estadísticas se calculan desde los registros y no se mantienen contadores acumulados. Cada sesión solo puede ver o editar los datos de su propio grupo.
+La función `save_match` valida y guarda partido y participantes en una única transacción. Las estadísticas se calculan desde los registros y no se mantienen contadores acumulados. Cada sesión solo puede editar los datos de su grupo. El directorio público consulta vistas agregadas y no tiene permisos para leer las tablas originales de partidos.
 
 ## GitHub y Vercel
 

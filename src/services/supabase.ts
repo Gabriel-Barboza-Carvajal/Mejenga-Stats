@@ -30,6 +30,23 @@ export async function loadSupabaseState(): Promise<{ players: Player[]; matches:
   return { players, matches }
 }
 
+export type PublicGroup = { id: string; name: string; created_at: string; active_players: number; match_count: number }
+export type PublicPlayerStats = { group_id: string; player_id: string; name: string; played: number; wins: number; losses: number; goals: number; win_rate: number; average_goals: number }
+
+export async function loadPublicGroups(): Promise<PublicGroup[]> {
+  if (!supabaseClient) throw new Error('Falta configurar Supabase.')
+  const { data, error } = await supabaseClient.from('public_groups').select('id,name,created_at,active_players,match_count').order('name')
+  if (error) throw error
+  return (data ?? []) as PublicGroup[]
+}
+
+export async function loadPublicGroupStats(groupId: string): Promise<PublicPlayerStats[]> {
+  if (!supabaseClient) throw new Error('Falta configurar Supabase.')
+  const { data, error } = await supabaseClient.from('public_group_statistics').select('group_id,player_id,name,played,wins,losses,goals,win_rate,average_goals').eq('group_id', groupId).order('wins', { ascending: false }).order('win_rate', { ascending: false })
+  if (error) throw error
+  return (data ?? []) as PublicPlayerStats[]
+}
+
 export async function persistSupabaseState(previous: { players: Player[]; matches: Match[] }, next: { players: Player[]; matches: Match[] }): Promise<{ players: Player[]; matches: Match[] }> {
   if (!supabaseClient) throw new Error('Falta configurar Supabase en .env.local.')
 

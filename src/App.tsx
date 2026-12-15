@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { BrowserRouter, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { BrowserRouter, NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { Bar, Doughnut, Line } from 'react-chartjs-2'
 import { ArcElement, BarElement, CategoryScale, Chart as ChartJS, Filler, Legend, LinearScale, LineElement, PointElement, Tooltip } from 'chart.js'
 import { useForm } from 'react-hook-form'
 import type { Session } from '@supabase/supabase-js'
 import { playerStats, scores, winner } from './data'
 import type { Match, Participant, Player } from './types'
-import { loadSupabaseState, persistSupabaseState, supabaseClient } from './services/supabase'
+import { loadPublicGroupStats, loadPublicGroups, loadSupabaseState, persistSupabaseState, supabaseClient, type PublicGroup, type PublicPlayerStats } from './services/supabase'
 
 ChartJS.register(ArcElement,BarElement,CategoryScale,Filler,Legend,LinearScale,LineElement,PointElement,Tooltip)
 type State = { players: Player[]; matches: Match[] }
@@ -35,37 +35,67 @@ function AppShell() {
   const {data:{subscription}}=supabaseClient.auth.onAuthStateChange((_event,next)=>{setSession(next);setState({players:[],matches:[]})})
   return ()=>subscription.unsubscribe()
  },[])
- const refresh=async()=>{
+ const refresh=async(silent=false)=>{
   if(!supabaseClient){setConnectionError('No se encontraron las variables de Supabase en .env.local.');return}
-  setLoading(true);setConnectionError('')
+  if(!silent)setLoading(true);setConnectionError('')
   try{
    const remote=await loadSupabaseState()
    setState(remote)
   }
-  catch(error){setConnectionError(`No fue posible leer los datos de Supabase: ${errorText(error)}`)}
-  finally{setLoading(false)}
+  catch(error){if(silent)notify(`No se pudieron actualizar los datos: ${errorText(error)}`);else setConnectionError(`No fue posible leer los datos de Supabase: ${errorText(error)}`)}
+  finally{if(!silent)setLoading(false)}
  }
  useEffect(()=>{if(session)void refresh();else setState({players:[],matches:[]})},[session?.user.id])
+ useEffect(()=>{
+  if(!session)return
+  const sync=()=>{if(document.visibilityState==='visible')void refresh(true)}
+  window.addEventListener('focus',sync);document.addEventListener('visibilitychange',sync)
+  return ()=>{window.removeEventListener('focus',sync);document.removeEventListener('visibilitychange',sync)}
+ },[session?.user.id])
  const update=async(next:State):Promise<boolean>=>{
   if(!supabaseClient){setConnectionError('Configura Supabase antes de guardar información.');return false}
-  try{setState(await persistSupabaseState(state,next));return true}
-  catch(error){notify(`No se pudo guardar en Supabase: ${error instanceof Error?error.message:'revisa la conexión y las políticas RLS.'}`);return false}
+  try{
+   const saved=await persistSupabaseState(state,next)
+   try{setState(await loadSupabaseState())}catch{setState(saved);notify('El cambio se guardó, pero no se pudo volver a consultar el grupo.')}
+   return true
+  }
+  catch(error){try{setState(await loadSupabaseState())}catch{}notify(`No se pudo guardar en Supabase: ${errorText(error)}`);return false}
  }
  if(authLoading||Boolean(session&&loading))return <main className="auth-page"><div className="auth-loading"><span className="spinner-border spinner-border-sm"/> Cargando cuenta y grupo…</div></main>
  if(connectionError)return <ConnectionScreen message={connectionError} onRetry={()=>{if(session)void refresh()}}/>
- if(!session)return <AuthScreen/>
- return <BrowserRouter><div className="app-shell"><aside className="sidebar"><div className="brand"><span className="brand-icon"><i className="bi bi-trophy-fill"/></span><div><strong>Mejenga</strong><small>STATS</small></div></div><div className="sidebar-label">MENÚ PRINCIPAL</div><nav className="nav flex-column">
+ return <BrowserRouter><Routes>
+  <Route path="/publico" element={<PublicGroups/>}/><Route path="/publico/grupos/:groupId" element={<PublicGroupDetails/>}/>
+  <Route path="/iniciar-sesion" element={session?<Navigate to="/" replace/>:<AuthScreen/>}/>
+  <Route path="/crear-grupo" element={session?<Navigate to="/" replace/>:<AuthScreen initialMode="signup"/>}/>
+  <Route path="*" element={session?<PrivateWorkspace session={session} state={state} notifyMessage={notice} update={update} notify={notify}/>:<PublicGroups/>}/>
+ </Routes></BrowserRouter>
+}
+function PrivateWorkspace({session,state,notifyMessage,update,notify}:{session:Session;state:State;notifyMessage:string;update:(s:State)=>Promise<boolean>;notify:(s:string)=>void}){
+ return <div className="app-shell"><aside className="sidebar"><div className="brand"><span className="brand-icon"><i className="bi bi-trophy-fill"/></span><div><strong>Mejenga</strong><small>STATS</small></div></div><div className="sidebar-label">MENÚ PRINCIPAL</div><nav className="nav flex-column">
    <NavLink end to="/" className="nav-link"><i className="bi bi-grid-1x2-fill"/>Dashboard</NavLink><NavLink to="/registrar" className="nav-link"><i className="bi bi-plus-circle-fill"/>Registrar mejenga</NavLink><NavLink to="/historial" className="nav-link"><i className="bi bi-clock-history"/>Historial</NavLink><NavLink to="/estadisticas" className="nav-link"><i className="bi bi-bar-chart-fill"/>Estadísticas</NavLink><NavLink to="/jugadores" className="nav-link"><i className="bi bi-people-fill"/>Jugadores</NavLink>
-  </nav><div className="sidebar-bottom"><div className="local-pill"><span/> Grupo privado</div><small>Los datos solo están disponibles para esta cuenta.</small><button className="btn btn-light btn-sm mt-3" onClick={()=>void supabaseClient?.auth.signOut()}>Cerrar sesión</button></div></aside>
-  <main className="main-content"><header className="topbar"><div className="mobile-brand"><i className="bi bi-trophy-fill"/> Mejenga Stats</div><span className="season">GRUPO PRIVADO</span><div className="avatar">{session.user.email?.slice(0,2).toUpperCase()??'AD'}</div></header>{notice&&<div className="toast-note"><i className="bi bi-check-circle-fill"/> {notice}</div>}
+    <NavLink to="/publico" className="nav-link"><i className="bi bi-globe2"/>Grupos públicos</NavLink>
+  </nav><div className="sidebar-bottom"><div className="local-pill"><span/> Grupo público</div><small>Sus estadísticas aparecen en el directorio público.</small><button className="btn btn-light btn-sm mt-3" onClick={()=>void supabaseClient?.auth.signOut()}>Cerrar sesión</button></div></aside>
+  <main className="main-content"><header className="topbar"><div className="mobile-brand"><i className="bi bi-trophy-fill"/> Mejenga Stats</div><span className="season">GRUPO PÚBLICO</span><div className="avatar">{session.user.email?.slice(0,2).toUpperCase()??'AD'}</div></header>{notifyMessage&&<div className="toast-note"><i className="bi bi-check-circle-fill"/> {notifyMessage}</div>}
    <div className="mobile-nav">{[['/','Inicio','bi-grid-1x2-fill'],['/registrar','Registrar','bi-plus-circle'],['/historial','Historial','bi-clock-history'],['/estadisticas','Stats','bi-bar-chart'],['/jugadores','Jugadores','bi-people']].map(([to,label,icon])=><NavLink key={to} end={to==='/'} to={to}><i className={`bi ${icon}`}/><small>{label}</small></NavLink>)}</div>
    <div className="page-wrap"><Routes>
     <Route path="/" element={<Dashboard state={state}/>}/><Route path="/registrar" element={<Register state={state} update={update} notify={notify}/>}/><Route path="/historial" element={<History state={state} update={update} notify={notify}/>}/><Route path="/historial/:matchId/editar" element={<EditRoute state={state} update={update} notify={notify}/>}/><Route path="/estadisticas" element={<Statistics state={state}/>}/><Route path="/jugadores" element={<Players state={state} update={update} notify={notify}/>}/><Route path="/jugadores/:playerId" element={<PlayerDetails state={state}/>}/>
    </Routes></div>
-  </main></div></BrowserRouter>
+  </main></div>
 }
-function AuthScreen(){
- const [mode,setMode]=useState<'signin'|'signup'>('signin')
+function PublicGroups(){
+ const [groups,setGroups]=useState<PublicGroup[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('')
+ const refresh=async()=>{setLoading(true);setError('');try{setGroups(await loadPublicGroups())}catch(e){setError(errorText(e))}finally{setLoading(false)}}
+ useEffect(()=>{void refresh()},[])
+ return <main className="public-page"><header className="public-topbar"><div className="brand"><span className="brand-icon"><i className="bi bi-trophy-fill"/></span><div><strong>Mejenga</strong><small>STATS</small></div></div><NavLink className="btn btn-light" to="/iniciar-sesion">Iniciar sesión</NavLink></header><div className="public-content"><Heading eyebrow="DIRECTORIO PÚBLICO" title="Grupos de mejengueros" subtitle="Explora los grupos y consulta sus estadísticas públicas." action={<button className="btn btn-light" onClick={()=>void refresh()}><i className="bi bi-arrow-clockwise me-2"/>Actualizar</button>}/>{loading?<div className="panel"><Empty text="Cargando grupos…"/></div>:error?<div className="panel"><div className="auth-error">No se pudieron cargar los grupos: {error}</div><button className="btn btn-accent mt-3" onClick={()=>void refresh()}>Reintentar</button></div>:groups.length===0?<div className="panel"><Empty text="Todavía no hay grupos registrados."/><p className="text-center mt-2"><NavLink to="/crear-grupo">Crea el primer grupo</NavLink></p></div>:<div className="public-group-grid">{groups.map(group=><NavLink className="panel public-group-card" key={group.id} to={`/publico/grupos/${group.id}`}><div className="public-group-icon"><i className="bi bi-people-fill"/></div><div className="public-group-name">{group.name}</div><div className="public-group-meta"><span><i className="bi bi-person-fill me-1"/>{group.active_players} jugadores activos</span><span><i className="bi bi-controller me-1"/>{group.match_count} mejengas</span></div><span className="text-link">Ver estadísticas <i className="bi bi-arrow-right"/></span></NavLink>)}</div>}<p className="public-disclosure">Los grupos, nombres de jugadores y estadísticas están disponibles públicamente.</p></div></main>
+}
+function PublicGroupDetails(){
+ const {groupId=''}=useParams();const [group,setGroup]=useState<PublicGroup|null>(null);const [rows,setRows]=useState<PublicPlayerStats[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('')
+ const refresh=async()=>{setLoading(true);setError('');try{const [groups,stats]=await Promise.all([loadPublicGroups(),loadPublicGroupStats(groupId)]);setGroup(groups.find(item=>item.id===groupId)??null);setRows(stats)}catch(e){setError(errorText(e))}finally{setLoading(false)}}
+ useEffect(()=>{void refresh()},[groupId])
+ return <main className="public-page"><header className="public-topbar"><NavLink className="brand public-brand-link" to="/publico"><span className="brand-icon"><i className="bi bi-trophy-fill"/></span><div><strong>Mejenga</strong><small>STATS</small></div></NavLink><NavLink className="btn btn-light" to="/iniciar-sesion">Iniciar sesión</NavLink></header><div className="public-content"><NavLink to="/publico" className="text-link"><i className="bi bi-arrow-left me-2"/>Todos los grupos</NavLink>{loading?<div className="panel mt-3"><Empty text="Cargando estadísticas…"/></div>:error?<div className="panel mt-3"><div className="auth-error">No se pudieron cargar las estadísticas: {error}</div><button className="btn btn-accent mt-3" onClick={()=>void refresh()}>Reintentar</button></div>:!group?<div className="panel mt-3"><Empty text="No encontramos ese grupo."/></div>:<><Heading eyebrow="ESTADÍSTICAS PÚBLICAS" title={group.name} subtitle={`${group.active_players} jugadores activos · ${group.match_count} partidos registrados`} action={<button className="btn btn-light" onClick={()=>void refresh()}><i className="bi bi-arrow-clockwise me-2"/>Actualizar</button>}/><section className="panel stats-table-panel"><div className="panel-head"><div><h2>Clasificación de jugadores</h2><p>Ordenada por victorias y porcentaje de victorias</p></div></div><div className="table-responsive"><table className="table align-middle"><thead><tr><th>JUGADOR</th><th>PJ</th><th>PG</th><th>PP</th><th>GOLES</th><th>% VICTORIAS</th><th>PROMEDIO</th></tr></thead><tbody>{rows.map((s,index)=><tr key={s.player_id}><td><span className={`rank-mini ${index<3?'highlight':''}`}>{index+1}</span><span className="player-avatar mini">{s.name.slice(0,1).toUpperCase()}</span><strong>{s.name}</strong></td><td>{s.played}</td><td className="win-cell">{s.wins}</td><td>{s.losses}</td><td>{s.goals}</td><td>{s.win_rate.toFixed(0)}%</td><td>{s.average_goals.toFixed(1)}</td></tr>)}</tbody></table></div>{rows.length===0&&<Empty text="Este grupo todavía no tiene jugadores activos."/>}</section><p className="public-disclosure">Estadísticas actualizadas desde los registros de este grupo.</p></>}</div></main>
+}
+function AuthScreen({initialMode='signin'}:{initialMode?:'signin'|'signup'}){
+ const [mode,setMode]=useState<'signin'|'signup'>(initialMode)
  const [email,setEmail]=useState('');const [password,setPassword]=useState('');const [groupName,setGroupName]=useState('');const [message,setMessage]=useState('');const [error,setError]=useState('');const [busy,setBusy]=useState(false)
  const submit=async(event:FormEvent)=>{event.preventDefault();if(!supabaseClient)return;setBusy(true);setError('');setMessage('');try{
   if(mode==='signup'){
@@ -73,7 +103,7 @@ function AuthScreen(){
    if(!data.session)setMessage('Cuenta creada. Revisa tu correo para confirmar la dirección y después inicia sesión.')
   }else{const {error}=await supabaseClient.auth.signInWithPassword({email,password});if(error)throw error}
  }catch(e){setError(e instanceof Error?e.message:'No se pudo completar la solicitud.')}finally{setBusy(false)}}
- return <main className="auth-page"><section className="auth-card"><div className="brand-icon auth-icon"><i className="bi bi-trophy-fill"/></div><div className="eyebrow">MEJENGA STATS</div><h1>{mode==='signin'?'Inicia sesión':'Crea tu grupo'}</h1><p>{mode==='signin'?'Entra a administrar las estadísticas de tu grupo.':'Tu cuenta será administradora de un espacio privado.'}</p><form onSubmit={submit} className="d-grid gap-3"><label>Correo<input className="form-control mt-1" type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label>{mode==='signup'&&<label>Nombre del grupo<input className="form-control mt-1" maxLength={80} required value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="Ej. Los del jueves"/></label>}<label>Contraseña<input className="form-control mt-1" type="password" minLength={6} autoComplete={mode==='signup'?'new-password':'current-password'} required value={password} onChange={e=>setPassword(e.target.value)}/></label>{error&&<div className="auth-error">{error}</div>}{message&&<div className="alert alert-success mb-0">{message}</div>}<button className="btn btn-accent" disabled={busy}>{busy?'Procesando…':mode==='signin'?'Iniciar sesión':'Crear cuenta y grupo'}</button></form><button className="btn btn-link w-100 mt-3" onClick={()=>{setMode(mode==='signin'?'signup':'signin');setMessage('');setError('')}}>{mode==='signin'?'¿Primera vez? Crear cuenta':'Ya tengo cuenta · Iniciar sesión'}</button><small className="text-muted">Comparte las credenciales de esta cuenta solo con las personas que administran el grupo.</small></section></main>
+ return <main className="auth-page"><section className="auth-card"><div className="brand-icon auth-icon"><i className="bi bi-trophy-fill"/></div><div className="eyebrow">MEJENGA STATS</div><h1>{mode==='signin'?'Inicia sesión':'Crea tu grupo'}</h1><p>{mode==='signin'?'Entra a administrar las estadísticas de tu grupo.':'Tu cuenta administra un grupo cuyas estadísticas son públicas.'}</p><form onSubmit={submit} className="d-grid gap-3"><label>Correo<input className="form-control mt-1" type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label>{mode==='signup'&&<><label>Nombre del grupo<input className="form-control mt-1" maxLength={80} required value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="Ej. Los del jueves"/></label><small className="text-muted">El nombre del grupo y las estadísticas de sus jugadores serán públicos.</small></>}<label>Contraseña<input className="form-control mt-1" type="password" minLength={6} autoComplete={mode==='signup'?'new-password':'current-password'} required value={password} onChange={e=>setPassword(e.target.value)}/></label>{error&&<div className="auth-error">{error}</div>}{message&&<div className="alert alert-success mb-0">{message}</div>}<button className="btn btn-accent" disabled={busy}>{busy?'Procesando…':mode==='signin'?'Iniciar sesión':'Crear cuenta y grupo'}</button></form><button className="btn btn-link w-100 mt-3" onClick={()=>{setMode(mode==='signin'?'signup':'signin');setMessage('');setError('')}}>{mode==='signin'?'¿Primera vez? Crear cuenta':'Ya tengo cuenta · Iniciar sesión'}</button><small className="text-muted">Comparte las credenciales de esta cuenta solo con las personas que administran el grupo.</small><NavLink className="d-block text-center mt-3" to="/publico">Explorar grupos públicos</NavLink></section></main>
 }
 function ConnectionScreen({message,onRetry}:{message:string;onRetry:()=>void}){return <main className="auth-page"><section className="auth-card"><div className="brand-icon auth-icon"><i className="bi bi-cloud-slash"/></div><div className="eyebrow">MEJENGA STATS</div><h1>No se pudo conectar</h1><p>{message}</p><p>Confirma la URL y la clave pública en <code>.env.local</code>, reinicia Vite y verifica que aplicaste todas las migraciones de Supabase.</p><button className="btn btn-accent w-100 mt-2" onClick={onRetry}>Reintentar conexión</button></section></main>}function Heading({eyebrow,title,subtitle,action}:{eyebrow:string;title:string;subtitle:string;action?:ReactNode}){return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{subtitle}</p></div>{action}</div>}
 function StatCard({icon,label,value,detail,tint}:{icon:string;label:string;value:string|number;detail:string;tint:string}){return <div className="stat-card"><div className={`stat-icon ${tint}`}><i className={`bi ${icon}`}/></div><div className="stat-label">{label}</div><div className="stat-value">{value}</div><div className="stat-detail">{detail}</div></div>}
