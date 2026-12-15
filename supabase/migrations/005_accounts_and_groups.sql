@@ -15,6 +15,7 @@ revoke execute on function public.save_match(uuid, date, integer, jsonb) from pu
 
 create table public.groups (
   id uuid primary key default gen_random_uuid(),
+  created_by uuid not null unique references auth.users(id) on delete cascade,
   name text not null check (length(trim(name)) between 1 and 80),
   created_at timestamptz not null default now()
 );
@@ -37,7 +38,7 @@ declare
   v_name text;
 begin
   v_name := coalesce(nullif(trim(new.raw_user_meta_data->>'group_name'), ''), 'Mi grupo');
-  insert into public.groups(name) values (left(v_name, 80)) returning id into v_group_id;
+  insert into public.groups(created_by, name) values (new.id, left(v_name, 80)) returning id into v_group_id;
   insert into public.profiles(user_id, group_id) values (new.id, v_group_id);
   return new;
 end; $$;
@@ -48,6 +49,17 @@ revoke execute on function public.create_group_for_new_user() from public, anon;
 create trigger on_auth_user_created_create_group
   after insert on auth.users
   for each row execute function public.create_group_for_new_user();
+
+-- Accounts created before this migration also receive their own private group.
+insert into public.groups(created_by, name)
+select u.id, left(coalesce(nullif(trim(u.raw_user_meta_data->>'group_name'), ''), 'Mi grupo'), 80)
+from auth.users u
+where not exists (select 1 from public.profiles p where p.user_id = u.id);
+
+insert into public.profiles(user_id, group_id)
+select g.created_by, g.id
+from public.groups g
+where not exists (select 1 from public.profiles p where p.user_id = g.created_by);
 
 alter table public.players add column group_id uuid not null default public.current_group_id() references public.groups(id) on delete cascade;
 alter table public.matches add column group_id uuid not null default public.current_group_id() references public.groups(id) on delete cascade;

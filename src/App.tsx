@@ -12,6 +12,14 @@ ChartJS.register(ArcElement,BarElement,CategoryScale,Filler,Legend,LinearScale,L
 type State = { players: Player[]; matches: Match[] }
 const today = () => new Date().toISOString().slice(0,10)
 const id = () => crypto.randomUUID()
+function errorText(error:unknown){
+ if(error instanceof Error)return error.message
+ if(error&&typeof error==='object'){
+  const detail=error as {message?:unknown;details?:unknown;hint?:unknown;code?:unknown}
+  return [detail.message,detail.details,detail.hint,detail.code].filter(value=>typeof value==='string'&&value).join(' · ')||JSON.stringify(error)
+ }
+ return typeof error==='string'?error:'Error desconocido al consultar Supabase.'
+}
 
 function AppShell() {
  const [state,setState]=useState<State>({players:[],matches:[]})
@@ -34,7 +42,7 @@ function AppShell() {
    const remote=await loadSupabaseState()
    setState(remote)
   }
-  catch(error){setConnectionError(error instanceof Error?error.message:'No fue posible leer los datos de Supabase.')}
+  catch(error){setConnectionError(`No fue posible leer los datos de Supabase: ${errorText(error)}`)}
   finally{setLoading(false)}
  }
  useEffect(()=>{if(session)void refresh();else setState({players:[],matches:[]})},[session?.user.id])

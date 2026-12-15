@@ -20,7 +20,7 @@ export async function loadSupabaseState(): Promise<{ players: Player[]; matches:
   if (!supabaseClient) throw new Error('Falta configurar Supabase en .env.local.')
   const [playersResult, matchesResult] = await Promise.all([
     supabaseClient.from('players').select('id,name,is_active,created_at').order('name'),
-    supabaseClient.from('matches').select('id,played_at,target_goals,created_at,match_players(player_id,team,goals)').order('played_at', { ascending: false }),
+    supabaseClient.from('matches').select('id,played_at,target_goals,created_at,match_players!match_players_match_group_fk(player_id,team,goals)').order('played_at', { ascending: false }),
   ])
   if (playersResult.error) throw playersResult.error
   if (matchesResult.error) throw matchesResult.error
