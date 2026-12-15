@@ -1,6 +1,6 @@
 # Mejenga Stats
 
-Aplicación responsive en español para registrar mejengas informales y consultar estadísticas individuales. Supabase es el único origen de datos activo: jugadores y partidos se leen y guardan allí; la aplicación no tiene modo local. En el primer inicio, si detecta registros de la versión anterior en `localStorage`, los transfiere una vez a Supabase y conserva esa copia local como respaldo. Ejecuta `supabase/seed.sql` para añadir a pelon, daniel, pablo, aldo, ian, janro, gabriel y jeff al proyecto.
+Aplicación responsive en español para registrar mejengas informales y consultar estadísticas individuales. Supabase almacena los datos y gestiona cuentas. Cada cuenta crea un grupo privado, cuyo administrador puede compartir las credenciales con las personas que lo gestionan. Las políticas RLS aíslan jugadores y partidos entre grupos.
 
 ## Funciones disponibles
 
@@ -26,7 +26,7 @@ Para comprobar la compilación de producción: `npm run build`. Para revisar el 
 
 ## Conectar Supabase
 
-La aplicación requiere las variables de entorno y usa Supabase para leer y guardar jugadores y mejengas sin pedir inicio de sesión.
+La aplicación requiere las variables de entorno y usa Supabase Auth para gestionar cuentas y los datos privados de cada grupo.
 
 1. En Supabase copia el **Project URL** y la clave pública **publishable** desde el diálogo **Connect** o **Project Settings → API Keys**. La clave `anon` anterior también funciona. Nunca uses `service_role` ni `secret` en el frontend.
 2. Abre `.env.local` en la carpeta del proyecto y completa:
@@ -37,17 +37,17 @@ La aplicación requiere las variables de entorno y usa Supabase para leer y guar
    ```
 
    También puedes usar `VITE_SUPABASE_ANON_KEY` con la clave `anon` anterior.
-3. Como ya ejecutaste las primeras dos migraciones, vuelve a ejecutar la versión actualizada de `supabase/migrations/002_goal_targets.sql` para aceptar cualquier meta positiva. Después ejecuta `supabase/migrations/004_allow_anonymous_access.sql` para habilitar el acceso sin login bajo RLS.
-4. Ejecuta `supabase/seed.sql` en SQL Editor para cargar los ocho jugadores iniciales. El script evita duplicarlos si lo ejecutas más de una vez.
+3. En el proyecto existente que ya ejecutó las migraciones `001` a `004`, ejecuta solo `005_accounts_and_groups.sql` una vez en SQL Editor. En un proyecto nuevo, aplica `001` a `005` en orden. La migración `005` elimina intencionalmente los jugadores y partidos existentes del prototipo anónimo para iniciar con espacios privados aislados. No ejecutes la migración `004` después de la `005`.
+4. En Authentication → Settings configura la URL del sitio y los redirect URLs para desarrollo y producción. Si está activa la confirmación por correo, cada usuario debe confirmarlo antes de iniciar sesión.
 5. Detén y reinicia Vite después de editar `.env.local`:
 
    ```bash
    npm run dev
    ```
 
-6. La app cargará datos directamente desde Supabase; la etiqueta lateral debe mostrar **Supabase conectado**.
+6. Abre la app y selecciona **Crear cuenta**. La cuenta crea un grupo privado y es su administradora; puede compartir sus credenciales con sus colaboradores.
 
-La función `save_match` valida y guarda partido y participantes en una única transacción. Las estadísticas se calculan desde los registros y no se mantienen contadores acumulados. Sin login, las políticas anónimas permiten a cualquiera con acceso a la app y su clave pública ver o modificar todos los registros; para datos privados, reactiva autenticación y usa políticas restringidas.
+La función `save_match` valida y guarda partido y participantes en una única transacción. Las estadísticas se calculan desde los registros y no se mantienen contadores acumulados. Cada sesión solo puede ver o editar los datos de su propio grupo.
 
 ## GitHub y Vercel
 

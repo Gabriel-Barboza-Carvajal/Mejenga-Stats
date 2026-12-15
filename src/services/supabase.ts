@@ -5,7 +5,7 @@ const url = import.meta.env.VITE_SUPABASE_URL?.trim()
 const publicKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY)?.trim()
 
 export const supabaseClient: SupabaseClient | null = url && publicKey
-  ? createClient(url, publicKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } })
+  ? createClient(url, publicKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
   : null
 
 type MatchRow = Omit<Match, 'participants'> & { match_players: Participant[] }
