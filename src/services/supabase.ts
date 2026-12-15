@@ -30,12 +30,12 @@ export async function loadSupabaseState(): Promise<{ players: Player[]; matches:
   return { players, matches }
 }
 
-export type PublicGroup = { id: string; name: string; created_at: string; active_players: number; match_count: number }
+export type PublicGroup = { id: string; name: string; created_at: string; active_players: number; match_count: number; total_goals: number; average_goals_per_match: number }
 export type PublicPlayerStats = { group_id: string; player_id: string; name: string; played: number; wins: number; losses: number; goals: number; win_rate: number; average_goals: number }
 
 export async function loadPublicGroups(): Promise<PublicGroup[]> {
   if (!supabaseClient) throw new Error('Falta configurar Supabase.')
-  const { data, error } = await supabaseClient.from('public_groups').select('id,name,created_at,active_players,match_count').order('name')
+  const { data, error } = await supabaseClient.from('public_groups').select('id,name,created_at,active_players,match_count,total_goals,average_goals_per_match').order('name')
   if (error) throw error
   return (data ?? []) as PublicGroup[]
 }

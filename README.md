@@ -10,6 +10,7 @@ Aplicación responsive en español para registrar mejengas informales y consulta
 - Validación de equipos, duplicados, goles y resultado ganador.
 - Historial con filtros por fecha y jugador, paginación, edición y eliminación confirmada.
 - Estadísticas por jugador y período, con clasificación y perfil individual.
+- Directorio público por grupo, con indicadores generales, gráficos de goles, efectividad y promedio individual.
 
 ## Requisitos y ejecución local
 
@@ -37,7 +38,7 @@ La aplicación requiere las variables de entorno y usa Supabase Auth para gestio
    ```
 
    También puedes usar `VITE_SUPABASE_ANON_KEY` con la clave `anon` anterior.
-3. En un proyecto existente, si aún no aplicaste `005_accounts_and_groups.sql`, ejecútala una sola vez y luego ejecuta `006_public_group_directory.sql`. Si `005` ya se ejecutó, aplica solo `006`; no repitas `005` porque borra los partidos y jugadores existentes. En un proyecto nuevo, aplica `001` a `006` en orden. No ejecutes `004` después de `005`.
+3. En un proyecto existente, si aún no aplicaste `005_accounts_and_groups.sql`, ejecútala una sola vez y luego aplica `006_public_group_directory.sql` y `007_group_summary_metrics.sql`. Si `005` y `006` ya se ejecutaron, aplica solo `007`; no repitas `005` porque borra los partidos y jugadores existentes. En un proyecto nuevo, aplica `001` a `007` en orden. No ejecutes `004` después de `005`.
 4. En Authentication → Settings configura la URL del sitio y los redirect URLs para desarrollo y producción. Si está activa la confirmación por correo, cada usuario debe confirmarlo antes de iniciar sesión.
 5. Detén y reinicia Vite después de editar `.env.local`:
 
